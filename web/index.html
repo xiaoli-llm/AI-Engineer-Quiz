@@ -30,11 +30,7 @@
         <strong>Keepstack</strong>
       </div>
       <div class="search-box">
-        <input id="search" placeholder="Search assets, tags, metadata...">
-        <select id="search-mode" title="Search mode">
-          <option value="keyword">Keyword</option>
-          <option value="semantic">Semantic</option>
-        </select>
+        <input id="search" type="search" aria-label="Search assets by keyword" placeholder="Search assets, tags, metadata…">
       </div>
       <div class="topbar-right">
         <button id="btn-upload" class="btn btn-primary">Upload</button>
@@ -55,34 +51,71 @@
           <button class="nav-item admin-only" data-view="audit">Audit log</button>
         </nav>
 
-        <div id="facets" class="facets">
-          <div class="facet-group">
-            <h4>Media type</h4>
-            <ul id="facet-media"></ul>
-          </div>
-          <div class="facet-group">
-            <h4>Top tags</h4>
-            <ul id="facet-tags"></ul>
-          </div>
-        </div>
       </aside>
 
       <main class="content">
         <div id="view-library" class="view">
           <div class="view-head">
-            <h2 id="result-title">Library</h2>
+            <h2>Library</h2>
             <div class="view-controls">
-              <span id="active-filter" class="chip hidden"></span>
-              <select id="sort">
+              <select id="sort" aria-label="Sort assets">
                 <option value="newest">Newest</option>
                 <option value="oldest">Oldest</option>
                 <option value="name">Name</option>
                 <option value="largest">Largest</option>
               </select>
+              <button id="export-csv" class="btn btn-primary" type="button" disabled>Export all as CSV</button>
             </div>
           </div>
+          <section class="asset-filters" aria-labelledby="filter-heading">
+            <div class="filter-heading">
+              <h3 id="filter-heading">Filters</h3>
+              <button id="clear-filters" class="btn btn-ghost" type="button" disabled>Clear filters</button>
+            </div>
+            <div class="filter-fields">
+              <label for="collection-filter">Collection
+                <select id="collection-filter"><option value="">All collections</option></select>
+              </label>
+              <label for="media-filter">Media type
+                <select id="media-filter"><option value="">All types</option></select>
+              </label>
+              <form id="include-tags-form">
+                <label for="include-tag">Include all tags</label>
+                <div class="tag-picker">
+                  <input id="include-tag" list="tag-options" placeholder="Type a tag" autocomplete="off" required>
+                  <button class="btn" type="submit">Add</button>
+                </div>
+                <ul id="include-tags" class="filter-tags" aria-label="Included tags"></ul>
+              </form>
+              <form id="exclude-tags-form">
+                <label for="exclude-tag">Exclude any tags</label>
+                <div class="tag-picker">
+                  <input id="exclude-tag" list="tag-options" placeholder="Type a tag" autocomplete="off" required>
+                  <button class="btn" type="submit">Add</button>
+                </div>
+                <ul id="exclude-tags" class="filter-tags" aria-label="Excluded tags"></ul>
+              </form>
+              <datalist id="tag-options"></datalist>
+            </div>
+            <div id="filter-options-error" class="library-error hidden">
+              <span class="error" role="status">Some filter suggestions couldn’t be loaded.</span>
+              <button id="retry-options" class="btn" type="button">Retry</button>
+            </div>
+          </section>
+          <div class="result-bar">
+            <p id="result-status" role="status"></p>
+            <nav class="pagination" aria-label="Asset pages">
+              <button id="prev-page" class="btn" type="button" disabled>Previous</button>
+              <span id="page-number"></span>
+              <button id="next-page" class="btn" type="button" disabled>Next</button>
+            </nav>
+          </div>
+          <div id="library-error" class="library-error hidden">
+            <span class="error" role="alert">Assets couldn’t be loaded.</span>
+            <button id="retry-library" class="btn" type="button">Retry</button>
+          </div>
           <div id="grid" class="grid"></div>
-          <div id="empty" class="empty hidden">No assets yet. Click Upload to get started.</div>
+          <div id="empty" class="empty hidden"></div>
         </div>
 
         <div id="view-collections" class="view hidden">
