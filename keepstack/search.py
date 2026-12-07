@@ -11,6 +11,11 @@ drill-down sidebar.
 """
 from __future__ import annotations
 
+import csv
+import io
+import json
+from collections.abc import Iterable
+from itertools import groupby
 from typing import Optional
 
 from . import ai
@@ -22,6 +27,7 @@ SORTS = {
     "name": "a.title ASC",
     "largest": "a.size DESC",
 }
+CSV_COLUMNS = ("uuid", "title", "description", "filename", "media_type", "tags", "created_at")
 
 
 def _fts_query(q: str) -> str:
@@ -35,6 +41,8 @@ def search(
     q: str = "",
     media_type: Optional[str] = None,
     tag: Optional[str] = None,
+    include_tags: Iterable[str] = (),
+    exclude_tags: Iterable[str] = (),
     collection_id: Optional[int] = None,
     status: str = "active",
     sort: str = "newest",
@@ -48,34 +56,16 @@ def search(
     if mode == "semantic" and q.strip():
         return _semantic_search(q, media_type, status, limit, offset)
 
-    where = ["a.status = ?"]
-    params: list = [status]
-    join = ""
-
-    if q.strip():
-        join += " JOIN asset_fts f ON f.rowid = a.id"
-        where.append("asset_fts MATCH ?")
-        params.append(_fts_query(q))
-    if media_type:
-        where.append("a.media_type = ?")
-        params.append(media_type)
-    if tag:
-        join += (" JOIN asset_tags at ON at.asset_id = a.id"
-                 " JOIN tags t ON t.id = at.tag_id AND t.name = ?")
-        params.append(tag.lower())
-    if collection_id:
-        join += " JOIN collection_assets ca ON ca.asset_id = a.id AND ca.collection_id = ?"
-        params.append(collection_id)
-
-    where_sql = " AND ".join(where)
-    order = "bm25(asset_fts)" if q.strip() else SORTS.get(sort, SORTS["newest"])
+    source, where, order, params = _asset_query(
+        q, media_type, tag, include_tags, exclude_tags, collection_id, status, sort
+    )
 
     total = conn.execute(
-        f"SELECT COUNT(*) AS c FROM assets a{join} WHERE {where_sql}", params
+        f"SELECT COUNT(*) AS c FROM {source} WHERE {where}", params
     ).fetchone()["c"]
 
     rows = conn.execute(
-        f"""SELECT a.* FROM assets a{join} WHERE {where_sql}
+        f"""SELECT a.* FROM {source} WHERE {where}
             ORDER BY {order} LIMIT ? OFFSET ?""",
         [*params, limit, offset],
     ).fetchall()
@@ -86,6 +76,80 @@ def search(
         "facets": _facets(status),
         "mode": mode,
     }
+
+
+def _asset_query(q, media_type, tag, include_tags, exclude_tags, collection_id, status, sort):
+    source = "assets a"
+    where = ["a.status = ?"]
+    params = [status]
+    if q.strip():
+        terms = _fts_query(q)
+        if terms:
+            source += " JOIN asset_fts ON asset_fts.rowid = a.id"
+            where.append("asset_fts MATCH ?")
+            params.append(terms)
+        else:
+            where.append("0")
+    if media_type:
+        where.append("a.media_type = ?")
+        params.append(media_type)
+    if collection_id is not None:
+        where.append("""EXISTS (SELECT 1 FROM collection_assets ca
+                               WHERE ca.collection_id = ? AND ca.asset_id = a.id)""")
+        params.append(collection_id)
+
+    included = {name.strip().lower() for name in (*include_tags, tag or "") if name.strip()}
+    excluded = {name.strip().lower() for name in exclude_tags if name.strip()}
+    tag_query = """FROM asset_tags at JOIN tags t ON t.id = at.tag_id
+                   WHERE at.asset_id = a.id"""
+    if included:
+        placeholders = ", ".join("?" for _ in included)
+        where.append(f"(SELECT COUNT(*) {tag_query} AND t.name IN ({placeholders})) = ?")
+        params.extend(sorted(included))
+        params.append(len(included))
+    if excluded:
+        placeholders = ", ".join("?" for _ in excluded)
+        where.append(f"NOT EXISTS (SELECT 1 {tag_query} AND t.name IN ({placeholders}))")
+        params.extend(sorted(excluded))
+
+    order = f"{SORTS.get(sort, SORTS['newest'])}, a.id ASC"
+    return source, " AND ".join(where), order, params
+
+
+def export_csv(
+    *,
+    q: str = "",
+    media_type: Optional[str] = None,
+    tag: Optional[str] = None,
+    include_tags: Iterable[str] = (),
+    exclude_tags: Iterable[str] = (),
+    collection_id: Optional[int] = None,
+    sort: str = "newest",
+) -> bytes:
+    source, where, order, params = _asset_query(
+        q, media_type, tag, include_tags, exclude_tags, collection_id, "active", sort
+    )
+    rows = get_conn().execute(
+        f"""SELECT a.id, a.uuid, a.title, a.description, a.filename,
+                   a.media_type, a.created_at, t.name AS tag_name
+            FROM {source}
+            LEFT JOIN asset_tags at ON at.asset_id = a.id
+            LEFT JOIN tags t ON t.id = at.tag_id
+            WHERE {where} ORDER BY {order}, t.name ASC""",
+        params,
+    )
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(CSV_COLUMNS)
+    for _, asset_rows in groupby(rows, key=lambda row: row["id"]):
+        asset = next(asset_rows)
+        tags = [asset["tag_name"]] if asset["tag_name"] is not None else []
+        tags.extend(row["tag_name"] for row in asset_rows)
+        writer.writerow([
+            json.dumps(tags, ensure_ascii=False) if column == "tags" else asset[column]
+            for column in CSV_COLUMNS
+        ])
+    return buffer.getvalue().encode("utf-8-sig")
 
 
 def _semantic_search(q, media_type, status, limit, offset) -> dict:

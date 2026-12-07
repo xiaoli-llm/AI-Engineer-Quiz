@@ -173,21 +173,37 @@ async def upload_assets(
     return {"created": results}
 
 
-@app.get("/api/assets")
-def list_assets(
+def _asset_filters(
     q: str = "",
     media_type: Optional[str] = None,
     tag: Optional[str] = None,
-    collection_id: Optional[int] = None,
-    status: str = "active",
+    include_tags: Optional[list[str]] = Query(None),
+    exclude_tags: Optional[list[str]] = Query(None),
+    collection_id: Optional[int] = Query(None, ge=1, le=2**63 - 1),
     sort: str = "newest",
+) -> dict:
+    return dict(q=q, media_type=media_type, tag=tag, collection_id=collection_id,
+                include_tags=include_tags or (), exclude_tags=exclude_tags or (), sort=sort)
+
+
+@app.get("/api/assets")
+def list_assets(
+    filters: dict = Depends(_asset_filters),
     mode: str = "keyword",
-    limit: int = Query(60, le=200),
-    offset: int = 0,
+    limit: int = Query(60, ge=1, le=200),
+    offset: int = Query(0, ge=0, le=2**63 - 1),
     user: dict = Depends(require_user),
 ):
-    return search.search(q=q, media_type=media_type, tag=tag, collection_id=collection_id,
-                         status=status, sort=sort, mode=mode, limit=limit, offset=offset)
+    return search.search(**filters, mode=mode, limit=limit, offset=offset)
+
+
+@app.get("/api/assets/export.csv")
+def export_assets(filters: dict = Depends(_asset_filters), user: dict = Depends(require_user)):
+    return Response(
+        search.export_csv(**filters),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="assets.csv"'},
+    )
 
 
 def _get_asset_or_404(uuid: str) -> dict:
@@ -307,7 +323,7 @@ def add_tag(uuid: str, request: Request, body: dict = Body(...),
     return {"ok": True}
 
 
-@app.delete("/api/assets/{uuid}/tags/{name}")
+@app.delete("/api/assets/{uuid}/tags/{name:path}")
 def remove_tag(uuid: str, name: str, user: dict = Depends(require_role("contributor"))):
     a = _get_asset_or_404(uuid)
     with transaction() as conn:
